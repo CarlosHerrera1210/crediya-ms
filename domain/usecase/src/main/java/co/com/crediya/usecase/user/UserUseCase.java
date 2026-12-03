@@ -60,6 +60,18 @@ public class UserUseCase {
     }
 
     /**
+     * Used by other microservices (e.g. solicitudes) to validate that a client is registered.
+     */
+    public User getUserByDocumentNumber(String documentNumber) {
+        String document = documentNumber == null ? null : documentNumber.trim();
+        return userRepository.findByDocumentNumber(document)
+                .orElseThrow(() -> {
+                    LOG.log(Level.WARNING, "Consulta rechazada: no existe usuario con documento {0}", document);
+                    return UserNotFoundException.byDocumentNumber(document);
+                });
+    }
+
+    /**
      * Returns the requested role if it exists, or the default role when none was requested.
      */
     private Integer resolveRoleId(Integer requestedRoleId) {

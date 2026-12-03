@@ -16,4 +16,6 @@ public interface UserRepository {
     List<User> findAll();
 
     Optional<User> findUserById(Long id);
+
+    Optional<User> findByDocumentNumber(String documentNumber);
 }

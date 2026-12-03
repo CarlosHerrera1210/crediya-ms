@@ -49,4 +49,10 @@ public class UserController {
         log.info("GET /api/v1/usuarios/{} - consulta de usuario por id", id);
         return ResponseEntity.ok(UserDtoMapper.toResponse(userUseCase.getUserById(id)));
     }
+
+    @GetMapping("/documento/{documento}")
+    public ResponseEntity<UserResponse> getUserByDocumentNumber(@PathVariable("documento") String documentNumber) {
+        log.info("GET /api/v1/usuarios/documento/{} - consulta de usuario por documento", documentNumber);
+        return ResponseEntity.ok(UserDtoMapper.toResponse(userUseCase.getUserByDocumentNumber(documentNumber)));
+    }
 }

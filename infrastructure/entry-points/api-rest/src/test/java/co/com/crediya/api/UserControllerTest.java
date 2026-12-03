@@ -264,6 +264,31 @@ class UserControllerTest {
     }
 
     @Test
+    void shouldGetUserByDocumentNumber() {
+        when(userUseCase.getUserByDocumentNumber("1020304050")).thenReturn(storedUser(1L, "Ana", "ana@mail.com"));
+
+        client.get().uri(URI + "/documento/1020304050")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.id").isEqualTo(1)
+                .jsonPath("$.nombres").isEqualTo("Ana");
+    }
+
+    @Test
+    void shouldReturnNotFoundWhenDocumentIsNotRegistered() {
+        when(userUseCase.getUserByDocumentNumber("999"))
+                .thenThrow(UserNotFoundException.byDocumentNumber("999"));
+
+        client.get().uri(URI + "/documento/999")
+                .exchange()
+                .expectStatus().isNotFound()
+                .expectBody()
+                .jsonPath("$.code").isEqualTo("USER_NOT_FOUND")
+                .jsonPath("$.message").isEqualTo("No existe un usuario con documento de identidad 999");
+    }
+
+    @Test
     void shouldReturnBadRequestWhenIdIsNotNumeric() {
         client.get().uri(URI + "/abc")
                 .exchange()

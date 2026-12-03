@@ -83,4 +83,10 @@ public class JPARepositoryAdapter extends AdapterOperations<User, UserEntity, Lo
     public Optional<User> findUserById(Long id) {
         return repository.findById(id).map(this::toEntity);
     }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<User> findByDocumentNumber(String documentNumber) {
+        return repository.findByDocumentNumber(documentNumber).map(this::toEntity);
+    }
 }
