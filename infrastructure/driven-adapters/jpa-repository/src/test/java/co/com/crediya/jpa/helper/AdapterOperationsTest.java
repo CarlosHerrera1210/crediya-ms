@@ -139,6 +139,14 @@ class AdapterOperationsTest {
     }
 
     @Test
+    void shouldFindUserByDocumentNumber() {
+        when(repository.findByDocumentNumber("1020304050")).thenReturn(Optional.of(entity(1L)));
+
+        assertEquals(1L, adapter.findByDocumentNumber("1020304050").orElseThrow().getId());
+        assertTrue(adapter.findByDocumentNumber("999").isEmpty());
+    }
+
+    @Test
     void shouldDelegateExistsByEmail() {
         when(repository.existsByEmail("ana@mail.com")).thenReturn(true);
 

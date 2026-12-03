@@ -268,6 +268,25 @@ class UserUseCaseTest {
     }
 
     @Test
+    void shouldGetUserByTrimmedDocumentNumber() {
+        User stored = validUser().toBuilder().id(1L).build();
+        when(userRepository.findByDocumentNumber("1020304050")).thenReturn(Optional.of(stored));
+
+        assertEquals(stored, userUseCase.getUserByDocumentNumber(" 1020304050 "));
+    }
+
+    @Test
+    void shouldThrowNotFoundWhenDocumentIsNotRegistered() {
+        when(userRepository.findByDocumentNumber("999")).thenReturn(Optional.empty());
+
+        UserNotFoundException ex = assertThrows(UserNotFoundException.class,
+                () -> userUseCase.getUserByDocumentNumber("999"));
+
+        assertEquals(UserNotFoundException.CODE, ex.getCode());
+        assertEquals("No existe un usuario con documento de identidad 999", ex.getMessage());
+    }
+
+    @Test
     void shouldAllowOptionalFieldsToBeNull() {
         User input = validUser().toBuilder().birthDate(null).address(null).phone(null).build();
         when(userRepository.existsByEmail(anyString())).thenReturn(false);
