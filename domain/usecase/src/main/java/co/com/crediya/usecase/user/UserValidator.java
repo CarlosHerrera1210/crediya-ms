@@ -16,6 +16,8 @@ final class UserValidator {
     static final BigDecimal MIN_SALARY = BigDecimal.ZERO;
     static final BigDecimal MAX_SALARY = new BigDecimal("15000000");
     static final int MAX_DOCUMENT_LENGTH = 20;
+    static final int MIN_PASSWORD_LENGTH = 8;
+    static final int MAX_PASSWORD_LENGTH = 72;
 
     private static final Pattern EMAIL_PATTERN = Pattern.compile(
             "^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}$");
@@ -48,8 +50,20 @@ final class UserValidator {
             errors.add("El campo salario_base debe estar entre 0 y 15000000");
         }
 
+        validatePassword(user.getPassword(), errors);
+
         if (!errors.isEmpty()) {
             throw new ValidationException(errors);
+        }
+    }
+
+    private static void validatePassword(String password, List<String> errors) {
+        if (isBlank(password)) {
+            errors.add("El campo clave es obligatorio");
+        } else if (password.length() < MIN_PASSWORD_LENGTH || password.length() > MAX_PASSWORD_LENGTH) {
+            // BCrypt only uses the first 72 bytes, so longer passwords are rejected instead of silently truncated.
+            errors.add("El campo clave debe tener entre " + MIN_PASSWORD_LENGTH + " y " + MAX_PASSWORD_LENGTH
+                    + " caracteres");
         }
     }
 

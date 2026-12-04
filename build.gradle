@@ -27,6 +27,8 @@ subprojects {
     // Tests are written with JUnit Jupiter; without this Gradle uses the JUnit 4 runner and finds no tests.
     tasks.withType(Test).configureEach {
         useJUnitPlatform()
+        // BlockHound (added by the plugin for reactive projects) needs this flag on JDK 13+ to instrument classes.
+        jvmArgs '-XX:+AllowRedefinitionToAddDeleteMethods'
     }
 }
 

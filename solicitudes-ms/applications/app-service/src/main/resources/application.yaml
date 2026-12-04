@@ -22,6 +22,11 @@ adapters:
     url: "http://localhost:8080"
     connect-timeout-ms: 2000
     read-timeout-ms: 5000
+security:
+  jwt:
+    # Must be the same secret configured in crediya-autenticacion-ms (HS256, at least 32 bytes).
+    secret: "${JWT_SECRET:crediya-local-dev-secret-change-me-0123456789}"
+    issuer: "crediya-autenticacion-ms"
 management:
   endpoints:
     web:

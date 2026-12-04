@@ -7,17 +7,17 @@ spring:
     add-properties: false
   profiles:
     include: null
-  datasource:
-    url: "jdbc:postgresql://localhost:5432/mydb"
+  r2dbc:
+    url: "r2dbc:postgresql://localhost:5432/mydb"
     username: "admin"
     password: "admin123"
-    driverClassName: "org.postgresql.Driver"
-  jpa:
-    databasePlatform: "org.hibernate.dialect.PostgreSQLDialect"
-    open-in-view: false
-    hibernate:
-      ddl-auto: validate
-    show-sql: true
+security:
+  jwt:
+    # Shared with crediya-solicitudes-ms, which validates the tokens. At least 32 bytes (HS256).
+    # Override with the JWT_SECRET environment variable outside local development.
+    secret: "${JWT_SECRET:crediya-local-dev-secret-change-me-0123456789}"
+    issuer: "crediya-autenticacion-ms"
+    expiration-minutes: 60
 management:
   endpoints:
     web:

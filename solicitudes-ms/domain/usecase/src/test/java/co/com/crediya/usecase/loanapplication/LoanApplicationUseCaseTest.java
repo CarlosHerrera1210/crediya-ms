@@ -3,6 +3,7 @@ package co.com.crediya.usecase.loanapplication;
 import co.com.crediya.model.client.gateways.ClientGateway;
 import co.com.crediya.model.exceptions.ClientNotFoundException;
 import co.com.crediya.model.exceptions.ExternalServiceException;
+import co.com.crediya.model.exceptions.ForbiddenOperationException;
 import co.com.crediya.model.exceptions.ValidationException;
 import co.com.crediya.model.loanapplication.LoanApplication;
 import co.com.crediya.model.loanapplication.gateways.LoanApplicationRepository;
@@ -39,6 +40,8 @@ class LoanApplicationUseCaseTest {
             .minAmount(new BigDecimal("1000000")).maxAmount(new BigDecimal("50000000"))
             .interestRate(new BigDecimal("24.00")).automaticValidation(true)
             .build();
+    /** Document of the authenticated client, as read from the access token. */
+    private static final String CLIENT_DOCUMENT = "1020304050";
     private static final Status PENDING = Status.builder().id(1).name(Status.PENDING_REVIEW).build();
 
     private LoanApplicationRepository loanApplicationRepository;
@@ -74,7 +77,7 @@ class LoanApplicationUseCaseTest {
 
     @Test
     void shouldRegisterApplicationWithPendingReviewStatus() {
-        LoanApplication result = useCase.registerLoanApplication(validApplication());
+        LoanApplication result = useCase.registerLoanApplication(validApplication(), CLIENT_DOCUMENT);
 
         assertEquals(10L, result.getId());
         assertEquals(Status.PENDING_REVIEW, result.getStatus().getName());
@@ -95,7 +98,7 @@ class LoanApplicationUseCaseTest {
                 .documentNumber("  1020304050 ")
                 .build();
 
-        useCase.registerLoanApplication(input);
+        useCase.registerLoanApplication(input, CLIENT_DOCUMENT);
 
         ArgumentCaptor<LoanApplication> captor = ArgumentCaptor.forClass(LoanApplication.class);
         verify(loanApplicationRepository).save(captor.capture());
@@ -109,7 +112,7 @@ class LoanApplicationUseCaseTest {
     void shouldReportAllMissingFields() {
         LoanApplication input = LoanApplication.builder().documentNumber(" ").build();
 
-        ValidationException ex = assertThrows(ValidationException.class, () -> useCase.registerLoanApplication(input));
+        ValidationException ex = assertThrows(ValidationException.class, () -> useCase.registerLoanApplication(input, CLIENT_DOCUMENT));
 
         assertEquals(4, ex.getErrors().size());
         assertTrue(ex.getErrors().contains("El campo documento_identidad es obligatorio"));
@@ -126,7 +129,7 @@ class LoanApplicationUseCaseTest {
     void shouldRejectNonPositiveAmount(String amount) {
         LoanApplication input = validApplication().toBuilder().amount(new BigDecimal(amount)).build();
 
-        ValidationException ex = assertThrows(ValidationException.class, () -> useCase.registerLoanApplication(input));
+        ValidationException ex = assertThrows(ValidationException.class, () -> useCase.registerLoanApplication(input, CLIENT_DOCUMENT));
 
         assertEquals("El campo monto debe ser mayor a 0", ex.getErrors().getFirst());
     }
@@ -136,7 +139,7 @@ class LoanApplicationUseCaseTest {
     void shouldRejectNonPositiveTerm(int term) {
         LoanApplication input = validApplication().toBuilder().termMonths(term).build();
 
-        ValidationException ex = assertThrows(ValidationException.class, () -> useCase.registerLoanApplication(input));
+        ValidationException ex = assertThrows(ValidationException.class, () -> useCase.registerLoanApplication(input, CLIENT_DOCUMENT));
 
         assertEquals("El campo plazo debe ser un número de meses mayor a 0", ex.getErrors().getFirst());
     }
@@ -145,7 +148,7 @@ class LoanApplicationUseCaseTest {
     void shouldRejectDocumentLongerThanLimit() {
         LoanApplication input = validApplication().toBuilder().documentNumber("1".repeat(21)).build();
 
-        ValidationException ex = assertThrows(ValidationException.class, () -> useCase.registerLoanApplication(input));
+        ValidationException ex = assertThrows(ValidationException.class, () -> useCase.registerLoanApplication(input, CLIENT_DOCUMENT));
 
         assertEquals("El campo documento_identidad no puede tener más de 20 caracteres", ex.getErrors().getFirst());
     }
@@ -155,7 +158,7 @@ class LoanApplicationUseCaseTest {
         when(loanTypeRepository.findById(99)).thenReturn(Optional.empty());
         LoanApplication input = validApplication().toBuilder().loanType(LoanType.builder().id(99).build()).build();
 
-        ValidationException ex = assertThrows(ValidationException.class, () -> useCase.registerLoanApplication(input));
+        ValidationException ex = assertThrows(ValidationException.class, () -> useCase.registerLoanApplication(input, CLIENT_DOCUMENT));
 
         assertEquals("El campo id_tipo_prestamo no corresponde a un tipo de préstamo existente",
                 ex.getErrors().getFirst());
@@ -168,7 +171,7 @@ class LoanApplicationUseCaseTest {
     void shouldRejectAmountOutsideLoanTypeLimits(String amount) {
         LoanApplication input = validApplication().toBuilder().amount(new BigDecimal(amount)).build();
 
-        ValidationException ex = assertThrows(ValidationException.class, () -> useCase.registerLoanApplication(input));
+        ValidationException ex = assertThrows(ValidationException.class, () -> useCase.registerLoanApplication(input, CLIENT_DOCUMENT));
 
         assertEquals("El campo monto debe estar entre 1000000 y 50000000 para el tipo de préstamo LIBRE_INVERSION",
                 ex.getErrors().getFirst());
@@ -180,9 +183,37 @@ class LoanApplicationUseCaseTest {
     void shouldAcceptAmountAtLoanTypeLimits(String amount) {
         LoanApplication input = validApplication().toBuilder().amount(new BigDecimal(amount)).build();
 
-        LoanApplication result = useCase.registerLoanApplication(input);
+        LoanApplication result = useCase.registerLoanApplication(input, CLIENT_DOCUMENT);
 
         assertEquals(10L, result.getId());
+    }
+
+    @Test
+    void shouldRejectApplicationForAnotherPersonsDocument() {
+        LoanApplication input = validApplication();
+
+        ForbiddenOperationException ex = assertThrows(ForbiddenOperationException.class,
+                () -> useCase.registerLoanApplication(input, "9999999999"));
+
+        assertEquals(ForbiddenOperationException.CODE, ex.getCode());
+        assertEquals("Solo puedes crear solicitudes de préstamo a tu nombre", ex.getMessage());
+        verify(clientGateway, never()).existsByDocumentNumber(anyString());
+        verify(loanApplicationRepository, never()).save(any());
+    }
+
+    @Test
+    void shouldRejectApplicationWhenRequesterHasNoDocument() {
+        LoanApplication input = validApplication();
+
+        assertThrows(ForbiddenOperationException.class, () -> useCase.registerLoanApplication(input, null));
+        verify(loanApplicationRepository, never()).save(any());
+    }
+
+    @Test
+    void shouldValidateFieldsBeforeCheckingOwnership() {
+        LoanApplication input = validApplication().toBuilder().documentNumber(null).build();
+
+        assertThrows(ValidationException.class, () -> useCase.registerLoanApplication(input, CLIENT_DOCUMENT));
     }
 
     @Test
@@ -191,7 +222,7 @@ class LoanApplicationUseCaseTest {
         LoanApplication input = validApplication();
 
         ClientNotFoundException ex = assertThrows(ClientNotFoundException.class,
-                () -> useCase.registerLoanApplication(input));
+                () -> useCase.registerLoanApplication(input, CLIENT_DOCUMENT));
 
         assertEquals(ClientNotFoundException.CODE, ex.getCode());
         verify(loanApplicationRepository, never()).save(any());
@@ -203,7 +234,7 @@ class LoanApplicationUseCaseTest {
                 .thenThrow(new ExternalServiceException("auth", "down", null));
         LoanApplication input = validApplication();
 
-        assertThrows(ExternalServiceException.class, () -> useCase.registerLoanApplication(input));
+        assertThrows(ExternalServiceException.class, () -> useCase.registerLoanApplication(input, CLIENT_DOCUMENT));
         verify(loanApplicationRepository, never()).save(any());
     }
 
@@ -212,7 +243,7 @@ class LoanApplicationUseCaseTest {
         when(statusRepository.findByName(Status.PENDING_REVIEW)).thenReturn(Optional.empty());
         LoanApplication input = validApplication();
 
-        assertThrows(IllegalStateException.class, () -> useCase.registerLoanApplication(input));
+        assertThrows(IllegalStateException.class, () -> useCase.registerLoanApplication(input, CLIENT_DOCUMENT));
         verify(loanApplicationRepository, never()).save(any());
     }
 }

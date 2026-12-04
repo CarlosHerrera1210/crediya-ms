@@ -1,0 +1,8 @@
+dependencies {
+    implementation project(':model')
+
+    implementation 'org.springframework:spring-context'
+    implementation 'org.springframework.security:spring-security-crypto'
+    implementation 'org.springframework.security:spring-security-oauth2-jose'
+    implementation 'org.slf4j:slf4j-api'
+}

@@ -4,6 +4,7 @@ import co.com.crediya.api.dto.ErrorResponse;
 import co.com.crediya.model.exceptions.BusinessException;
 import co.com.crediya.model.exceptions.ClientNotFoundException;
 import co.com.crediya.model.exceptions.ExternalServiceException;
+import co.com.crediya.model.exceptions.ForbiddenOperationException;
 import co.com.crediya.model.exceptions.ValidationException;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
@@ -35,6 +36,12 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ErrorResponse> handleClientNotFound(ClientNotFoundException ex, HttpServletRequest request) {
         log.warn("Cliente no encontrado en {}: {}", request.getRequestURI(), ex.getMessage());
         return build(HttpStatus.NOT_FOUND, ex.getCode(), ex.getMessage(), List.of(), request);
+    }
+
+    @ExceptionHandler(ForbiddenOperationException.class)
+    public ResponseEntity<ErrorResponse> handleForbidden(ForbiddenOperationException ex, HttpServletRequest request) {
+        log.warn("Operacion no permitida en {}: {}", request.getRequestURI(), ex.getMessage());
+        return build(HttpStatus.FORBIDDEN, ex.getCode(), ex.getMessage(), List.of(), request);
     }
 
     @ExceptionHandler(BusinessException.class)
