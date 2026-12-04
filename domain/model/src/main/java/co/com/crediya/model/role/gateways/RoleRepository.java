@@ -1,12 +1,13 @@
 package co.com.crediya.model.role.gateways;
 
 import co.com.crediya.model.role.Role;
-
-import java.util.Optional;
+import reactor.core.publisher.Mono;
 
 public interface RoleRepository {
 
-    boolean existsById(Integer id);
+    Mono<Boolean> existsById(Integer id);
 
-    Optional<Role> findByName(String name);
+    Mono<Role> findById(Integer id);
+
+    Mono<Role> findByName(String name);
 }

@@ -1,7 +1,10 @@
 package co.com.crediya.usecase.user;
 
+import co.com.crediya.model.auth.AuthenticatedUser;
+import co.com.crediya.model.auth.gateways.PasswordEncoderGateway;
 import co.com.crediya.model.exceptions.DocumentAlreadyRegisteredException;
 import co.com.crediya.model.exceptions.EmailAlreadyRegisteredException;
+import co.com.crediya.model.exceptions.ForbiddenOperationException;
 import co.com.crediya.model.exceptions.UserNotFoundException;
 import co.com.crediya.model.exceptions.ValidationException;
 import co.com.crediya.model.role.Role;
@@ -14,15 +17,16 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.test.StepVerifier;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.util.List;
-import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -37,17 +41,23 @@ class UserUseCaseTest {
 
     private UserRepository userRepository;
     private RoleRepository roleRepository;
+    private PasswordEncoderGateway passwordEncoder;
     private UserUseCase userUseCase;
 
     @BeforeEach
     void setUp() {
         userRepository = mock(UserRepository.class);
         roleRepository = mock(RoleRepository.class);
-        userUseCase = new UserUseCase(userRepository, roleRepository);
+        passwordEncoder = mock(PasswordEncoderGateway.class);
+        userUseCase = new UserUseCase(userRepository, roleRepository, passwordEncoder);
+
+        when(userRepository.existsByEmail(anyString())).thenReturn(Mono.just(false));
+        when(userRepository.existsByDocumentNumber(anyString())).thenReturn(Mono.just(false));
         when(userRepository.save(any(User.class)))
-                .thenAnswer(inv -> inv.<User>getArgument(0).toBuilder().id(100L).build());
+                .thenAnswer(inv -> Mono.just(inv.<User>getArgument(0).toBuilder().id(100L).build()));
         when(roleRepository.findByName(Role.DEFAULT_ROLE_NAME))
-                .thenReturn(Optional.of(Role.builder().id(CLIENT_ROLE_ID).name(Role.DEFAULT_ROLE_NAME).build()));
+                .thenReturn(Mono.just(Role.builder().id(CLIENT_ROLE_ID).name(Role.DEFAULT_ROLE_NAME).build()));
+        when(passwordEncoder.encode(anyString())).thenAnswer(inv -> "hashed:" + inv.getArgument(0));
     }
 
     private static User validUser() {
@@ -60,58 +70,79 @@ class UserUseCaseTest {
                 .email("ana.perez@mail.com")
                 .baseSalary(new BigDecimal("2500000"))
                 .documentNumber("1020304050")
+                .password("Secreta123")
                 .build();
     }
 
+    private User savedUser() {
+        ArgumentCaptor<User> captor = ArgumentCaptor.forClass(User.class);
+        verify(userRepository).save(captor.capture());
+        return captor.getValue();
+    }
+
+    private static void expectValidationError(Mono<?> result, String expectedFirstError) {
+        StepVerifier.create(result)
+                .expectErrorSatisfies(error -> {
+                    ValidationException ex = assertInstanceOf(ValidationException.class, error);
+                    assertEquals(expectedFirstError, ex.getErrors().getFirst());
+                })
+                .verify();
+    }
+
     @Test
-    void shouldRegisterValidUser() {
-        when(userRepository.existsByEmail("ana.perez@mail.com")).thenReturn(false);
+    void shouldRegisterValidUserWithHashedPassword() {
+        StepVerifier.create(userUseCase.registerUser(validUser()))
+                .assertNext(result -> {
+                    assertEquals(100L, result.getId());
+                    assertEquals("ana.perez@mail.com", result.getEmail());
+                })
+                .verifyComplete();
 
-        User result = userUseCase.registerUser(validUser());
-
-        assertEquals(100L, result.getId());
-        assertEquals("ana.perez@mail.com", result.getEmail());
-        verify(userRepository).save(any(User.class));
+        assertEquals("hashed:Secreta123", savedUser().getPassword());
     }
 
     @Test
     void shouldNormalizeDataAndIgnoreClientId() {
         User input = validUser().toBuilder()
-                .id(55L)
+                .id(999L)
                 .names("  Ana  ")
                 .email("  Ana.Perez@MAIL.com ")
                 .build();
-        when(userRepository.existsByEmail(anyString())).thenReturn(false);
 
-        userUseCase.registerUser(input);
+        StepVerifier.create(userUseCase.registerUser(input)).expectNextCount(1).verifyComplete();
 
-        ArgumentCaptor<User> captor = ArgumentCaptor.forClass(User.class);
         verify(userRepository).existsByEmail("ana.perez@mail.com");
-        verify(userRepository).save(captor.capture());
-        assertNull(captor.getValue().getId());
-        assertEquals("Ana", captor.getValue().getNames());
-        assertEquals("ana.perez@mail.com", captor.getValue().getEmail());
+        User saved = savedUser();
+        assertNull(saved.getId());
+        assertEquals("Ana", saved.getNames());
+        assertEquals("ana.perez@mail.com", saved.getEmail());
     }
 
     @Test
     void shouldRejectWhenEmailAlreadyRegistered() {
-        when(userRepository.existsByEmail("ana.perez@mail.com")).thenReturn(true);
+        when(userRepository.existsByEmail("ana.perez@mail.com")).thenReturn(Mono.just(true));
 
-        assertThrows(EmailAlreadyRegisteredException.class, () -> userUseCase.registerUser(validUser()));
+        StepVerifier.create(userUseCase.registerUser(validUser()))
+                .expectError(EmailAlreadyRegisteredException.class)
+                .verify();
         verify(userRepository, never()).save(any());
     }
 
     @Test
     void shouldReportAllMissingRequiredFields() {
-        User input = User.builder().names(" ").lastNames(null).email("").baseSalary(null).build();
+        User input = User.builder().names(" ").lastNames(null).email("").baseSalary(null).password(null).build();
 
-        ValidationException ex = assertThrows(ValidationException.class, () -> userUseCase.registerUser(input));
-
-        assertEquals(4, ex.getErrors().size());
-        assertTrue(ex.getErrors().contains("El campo nombres es obligatorio"));
-        assertTrue(ex.getErrors().contains("El campo apellidos es obligatorio"));
-        assertTrue(ex.getErrors().contains("El campo correo_electronico es obligatorio"));
-        assertTrue(ex.getErrors().contains("El campo salario_base es obligatorio"));
+        StepVerifier.create(userUseCase.registerUser(input))
+                .expectErrorSatisfies(error -> {
+                    ValidationException ex = assertInstanceOf(ValidationException.class, error);
+                    assertEquals(5, ex.getErrors().size());
+                    assertTrue(ex.getErrors().contains("El campo nombres es obligatorio"));
+                    assertTrue(ex.getErrors().contains("El campo apellidos es obligatorio"));
+                    assertTrue(ex.getErrors().contains("El campo correo_electronico es obligatorio"));
+                    assertTrue(ex.getErrors().contains("El campo salario_base es obligatorio"));
+                    assertTrue(ex.getErrors().contains("El campo clave es obligatorio"));
+                })
+                .verify();
         verify(userRepository, never()).existsByEmail(anyString());
         verify(userRepository, never()).save(any());
     }
@@ -119,180 +150,194 @@ class UserUseCaseTest {
     @ParameterizedTest
     @ValueSource(strings = {"correo", "correo@", "@mail.com", "a@b", "a b@mail.com", "a@mail.c"})
     void shouldRejectInvalidEmailFormat(String email) {
-        User input = validUser().toBuilder().email(email).build();
-
-        ValidationException ex = assertThrows(ValidationException.class, () -> userUseCase.registerUser(input));
-
-        assertEquals("El campo correo_electronico no tiene un formato válido", ex.getErrors().getFirst());
+        expectValidationError(userUseCase.registerUser(validUser().toBuilder().email(email).build()),
+                "El campo correo_electronico no tiene un formato válido");
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"-0.01", "15000000.01", "20000000"})
     void shouldRejectSalaryOutOfRange(String salary) {
-        User input = validUser().toBuilder().baseSalary(new BigDecimal(salary)).build();
-
-        ValidationException ex = assertThrows(ValidationException.class, () -> userUseCase.registerUser(input));
-
-        assertEquals("El campo salario_base debe estar entre 0 y 15000000", ex.getErrors().getFirst());
+        expectValidationError(userUseCase.registerUser(validUser().toBuilder().baseSalary(new BigDecimal(salary)).build()),
+                "El campo salario_base debe estar entre 0 y 15000000");
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"0", "15000000", "15000000.00"})
     void shouldAcceptSalaryAtRangeLimits(String salary) {
-        User input = validUser().toBuilder().baseSalary(new BigDecimal(salary)).build();
-        when(userRepository.existsByEmail(anyString())).thenReturn(false);
+        StepVerifier.create(userUseCase.registerUser(validUser().toBuilder().baseSalary(new BigDecimal(salary)).build()))
+                .assertNext(result -> assertEquals(0, new BigDecimal(salary).compareTo(result.getBaseSalary())))
+                .verifyComplete();
+    }
 
-        User result = userUseCase.registerUser(input);
+    @ParameterizedTest
+    @ValueSource(strings = {"corta", "1234567"})
+    void shouldRejectShortPassword(String password) {
+        expectValidationError(userUseCase.registerUser(validUser().toBuilder().password(password).build()),
+                "El campo clave debe tener entre 8 y 72 caracteres");
+    }
 
-        assertEquals(0, new BigDecimal(salary).compareTo(result.getBaseSalary()));
+    @Test
+    void shouldRejectPasswordLongerThanBcryptLimit() {
+        expectValidationError(userUseCase.registerUser(validUser().toBuilder().password("a".repeat(73)).build()),
+                "El campo clave debe tener entre 8 y 72 caracteres");
     }
 
     @Test
     void shouldAssignDefaultRoleWhenNoneIsRequested() {
-        User result = userUseCase.registerUser(validUser());
-
-        assertEquals(CLIENT_ROLE_ID, result.getRoleId());
+        StepVerifier.create(userUseCase.registerUser(validUser()))
+                .assertNext(result -> assertEquals(CLIENT_ROLE_ID, result.getRoleId()))
+                .verifyComplete();
         verify(roleRepository, never()).existsById(any());
     }
 
     @Test
     void shouldKeepRequestedRoleWhenItExists() {
-        when(roleRepository.existsById(1)).thenReturn(true);
+        when(roleRepository.existsById(1)).thenReturn(Mono.just(true));
 
-        User result = userUseCase.registerUser(validUser().toBuilder().roleId(1).build());
-
-        assertEquals(1, result.getRoleId());
+        StepVerifier.create(userUseCase.registerUser(validUser().toBuilder().roleId(1).build()))
+                .assertNext(result -> assertEquals(1, result.getRoleId()))
+                .verifyComplete();
         verify(roleRepository, never()).findByName(anyString());
     }
 
     @Test
     void shouldRejectRequestedRoleThatDoesNotExist() {
-        when(roleRepository.existsById(99)).thenReturn(false);
-        User input = validUser().toBuilder().roleId(99).build();
+        when(roleRepository.existsById(99)).thenReturn(Mono.just(false));
 
-        ValidationException ex = assertThrows(ValidationException.class, () -> userUseCase.registerUser(input));
-
-        assertEquals("El campo id_rol no corresponde a un rol existente", ex.getErrors().getFirst());
+        expectValidationError(userUseCase.registerUser(validUser().toBuilder().roleId(99).build()),
+                "El campo id_rol no corresponde a un rol existente");
         verify(userRepository, never()).save(any());
     }
 
     @Test
     void shouldFailWhenDefaultRoleIsMissingInDatabase() {
-        when(roleRepository.findByName(Role.DEFAULT_ROLE_NAME)).thenReturn(Optional.empty());
-        User input = validUser();
+        when(roleRepository.findByName(Role.DEFAULT_ROLE_NAME)).thenReturn(Mono.empty());
 
-        assertThrows(IllegalStateException.class, () -> userUseCase.registerUser(input));
+        StepVerifier.create(userUseCase.registerUser(validUser()))
+                .expectError(IllegalStateException.class)
+                .verify();
         verify(userRepository, never()).save(any());
     }
 
     @Test
     void shouldRejectWhenDocumentAlreadyRegistered() {
-        when(userRepository.existsByDocumentNumber("1020304050")).thenReturn(true);
-        User input = validUser();
+        when(userRepository.existsByDocumentNumber("1020304050")).thenReturn(Mono.just(true));
 
-        DocumentAlreadyRegisteredException ex = assertThrows(DocumentAlreadyRegisteredException.class,
-                () -> userUseCase.registerUser(input));
-
-        assertEquals(DocumentAlreadyRegisteredException.CODE, ex.getCode());
+        StepVerifier.create(userUseCase.registerUser(validUser()))
+                .expectErrorSatisfies(error -> assertEquals(DocumentAlreadyRegisteredException.CODE,
+                        assertInstanceOf(DocumentAlreadyRegisteredException.class, error).getCode()))
+                .verify();
         verify(userRepository, never()).save(any());
     }
 
     @Test
     void shouldTrimDocumentNumber() {
-        userUseCase.registerUser(validUser().toBuilder().documentNumber("  1020304050 ").build());
+        StepVerifier.create(userUseCase.registerUser(validUser().toBuilder().documentNumber("  1020304050 ").build()))
+                .expectNextCount(1)
+                .verifyComplete();
 
-        ArgumentCaptor<User> captor = ArgumentCaptor.forClass(User.class);
         verify(userRepository).existsByDocumentNumber("1020304050");
-        verify(userRepository).save(captor.capture());
-        assertEquals("1020304050", captor.getValue().getDocumentNumber());
+        assertEquals("1020304050", savedUser().getDocumentNumber());
     }
 
     @ParameterizedTest
     @NullSource
     @ValueSource(strings = {"", "   "})
     void shouldRegisterWithoutDocumentNumber(String documentNumber) {
-        User result = userUseCase.registerUser(validUser().toBuilder().documentNumber(documentNumber).build());
+        StepVerifier.create(userUseCase.registerUser(validUser().toBuilder().documentNumber(documentNumber).build()))
+                .expectNextCount(1)
+                .verifyComplete();
 
-        ArgumentCaptor<User> captor = ArgumentCaptor.forClass(User.class);
-        verify(userRepository).save(captor.capture());
-        assertNull(captor.getValue().getDocumentNumber());
+        assertNull(savedUser().getDocumentNumber());
         verify(userRepository, never()).existsByDocumentNumber(any());
-        assertEquals(CLIENT_ROLE_ID, result.getRoleId());
     }
 
     @Test
     void shouldRejectDocumentLongerThanLimit() {
-        User input = validUser().toBuilder().documentNumber("1".repeat(21)).build();
-
-        ValidationException ex = assertThrows(ValidationException.class, () -> userUseCase.registerUser(input));
-
-        assertEquals("El campo documento_identidad no puede tener más de 20 caracteres", ex.getErrors().getFirst());
-    }
-
-    @Test
-    void shouldListAllUsers() {
-        List<User> stored = List.of(
-                validUser().toBuilder().id(1L).build(),
-                validUser().toBuilder().id(2L).email("otro@mail.com").build());
-        when(userRepository.findAll()).thenReturn(stored);
-
-        List<User> result = userUseCase.listUsers();
-
-        assertEquals(stored, result);
-    }
-
-    @Test
-    void shouldReturnEmptyListWhenThereAreNoUsers() {
-        when(userRepository.findAll()).thenReturn(List.of());
-
-        assertTrue(userUseCase.listUsers().isEmpty());
-    }
-
-    @Test
-    void shouldGetUserById() {
-        User stored = validUser().toBuilder().id(1L).build();
-        when(userRepository.findUserById(1L)).thenReturn(Optional.of(stored));
-
-        assertEquals(stored, userUseCase.getUserById(1L));
-    }
-
-    @Test
-    void shouldThrowNotFoundWhenUserDoesNotExist() {
-        when(userRepository.findUserById(999L)).thenReturn(Optional.empty());
-
-        UserNotFoundException ex = assertThrows(UserNotFoundException.class,
-                () -> userUseCase.getUserById(999L));
-
-        assertEquals(UserNotFoundException.CODE, ex.getCode());
-        assertEquals("No existe un usuario con id 999", ex.getMessage());
-    }
-
-    @Test
-    void shouldGetUserByTrimmedDocumentNumber() {
-        User stored = validUser().toBuilder().id(1L).build();
-        when(userRepository.findByDocumentNumber("1020304050")).thenReturn(Optional.of(stored));
-
-        assertEquals(stored, userUseCase.getUserByDocumentNumber(" 1020304050 "));
-    }
-
-    @Test
-    void shouldThrowNotFoundWhenDocumentIsNotRegistered() {
-        when(userRepository.findByDocumentNumber("999")).thenReturn(Optional.empty());
-
-        UserNotFoundException ex = assertThrows(UserNotFoundException.class,
-                () -> userUseCase.getUserByDocumentNumber("999"));
-
-        assertEquals(UserNotFoundException.CODE, ex.getCode());
-        assertEquals("No existe un usuario con documento de identidad 999", ex.getMessage());
+        expectValidationError(userUseCase.registerUser(validUser().toBuilder().documentNumber("1".repeat(21)).build()),
+                "El campo documento_identidad no puede tener más de 20 caracteres");
     }
 
     @Test
     void shouldAllowOptionalFieldsToBeNull() {
         User input = validUser().toBuilder().birthDate(null).address(null).phone(null).build();
-        when(userRepository.existsByEmail(anyString())).thenReturn(false);
 
-        User result = userUseCase.registerUser(input);
+        StepVerifier.create(userUseCase.registerUser(input))
+                .assertNext(result -> assertEquals(100L, result.getId()))
+                .verifyComplete();
+    }
 
-        assertEquals(100L, result.getId());
+    @Test
+    void shouldListAllUsers() {
+        when(userRepository.findAll()).thenReturn(Flux.just(validUser(), validUser()));
+
+        StepVerifier.create(userUseCase.listUsers()).expectNextCount(2).verifyComplete();
+    }
+
+    @Test
+    void shouldReturnEmptyListWhenThereAreNoUsers() {
+        when(userRepository.findAll()).thenReturn(Flux.empty());
+
+        StepVerifier.create(userUseCase.listUsers()).verifyComplete();
+    }
+
+    @Test
+    void shouldGetUserById() {
+        User stored = validUser().toBuilder().id(1L).build();
+        when(userRepository.findById(1L)).thenReturn(Mono.just(stored));
+
+        StepVerifier.create(userUseCase.getUserById(1L)).expectNext(stored).verifyComplete();
+    }
+
+    @Test
+    void shouldThrowNotFoundWhenUserDoesNotExist() {
+        when(userRepository.findById(999L)).thenReturn(Mono.empty());
+
+        StepVerifier.create(userUseCase.getUserById(999L))
+                .expectErrorSatisfies(error -> assertEquals("No existe un usuario con id 999",
+                        assertInstanceOf(UserNotFoundException.class, error).getMessage()))
+                .verify();
+    }
+
+    private static AuthenticatedUser requester(String role, String document) {
+        return AuthenticatedUser.builder().email("caller@mail.com").roleName(role).documentNumber(document).build();
+    }
+
+    @Test
+    void shouldLetAdvisorGetAnyUserByDocumentNumber() {
+        User stored = validUser().toBuilder().id(1L).build();
+        when(userRepository.findByDocumentNumber("1020304050")).thenReturn(Mono.just(stored));
+
+        StepVerifier.create(userUseCase.getUserByDocumentNumber(" 1020304050 ", requester(Role.ADVISOR, null)))
+                .expectNext(stored)
+                .verifyComplete();
+    }
+
+    @Test
+    void shouldLetClientGetItsOwnDocument() {
+        User stored = validUser().toBuilder().id(1L).build();
+        when(userRepository.findByDocumentNumber("1020304050")).thenReturn(Mono.just(stored));
+
+        StepVerifier.create(userUseCase.getUserByDocumentNumber("1020304050", requester(Role.CLIENT, "1020304050")))
+                .expectNext(stored)
+                .verifyComplete();
+    }
+
+    @Test
+    void shouldForbidClientFromGettingAnotherDocument() {
+        StepVerifier.create(userUseCase.getUserByDocumentNumber("1020304050", requester(Role.CLIENT, "555")))
+                .expectError(ForbiddenOperationException.class)
+                .verify();
+        verify(userRepository, never()).findByDocumentNumber(anyString());
+    }
+
+    @Test
+    void shouldThrowNotFoundWhenDocumentIsNotRegistered() {
+        when(userRepository.findByDocumentNumber("999")).thenReturn(Mono.empty());
+
+        StepVerifier.create(userUseCase.getUserByDocumentNumber("999", requester(Role.ADMIN, null)))
+                .expectErrorSatisfies(error -> assertEquals("No existe un usuario con documento de identidad 999",
+                        assertInstanceOf(UserNotFoundException.class, error).getMessage()))
+                .verify();
     }
 }

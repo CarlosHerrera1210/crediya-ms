@@ -25,6 +25,7 @@ public class RestConsumerConfig {
                 .baseUrl(baseUrl)
                 .requestFactory(requestFactory)
                 .defaultHeader("Accept", MediaType.APPLICATION_JSON_VALUE)
+                .requestInterceptor(new BearerTokenForwardingInterceptor())
                 .build();
     }
 }

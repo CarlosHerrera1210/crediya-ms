@@ -20,6 +20,7 @@ public final class UserDtoMapper {
                 .baseSalary(request.baseSalary())
                 .documentNumber(request.documentNumber())
                 .roleId(request.roleId())
+                .password(request.password())
                 .build();
     }
 

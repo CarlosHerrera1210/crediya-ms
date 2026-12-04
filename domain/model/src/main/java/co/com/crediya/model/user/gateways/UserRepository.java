@@ -1,21 +1,22 @@
 package co.com.crediya.model.user.gateways;
 
 import co.com.crediya.model.user.User;
-
-import java.util.List;
-import java.util.Optional;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 public interface UserRepository {
 
-    User save(User user);
+    Mono<User> save(User user);
 
-    boolean existsByEmail(String email);
+    Mono<Boolean> existsByEmail(String email);
 
-    boolean existsByDocumentNumber(String documentNumber);
+    Mono<Boolean> existsByDocumentNumber(String documentNumber);
 
-    List<User> findAll();
+    Flux<User> findAll();
 
-    Optional<User> findUserById(Long id);
+    Mono<User> findById(Long id);
 
-    Optional<User> findByDocumentNumber(String documentNumber);
+    Mono<User> findByDocumentNumber(String documentNumber);
+
+    Mono<User> findByEmail(String email);
 }

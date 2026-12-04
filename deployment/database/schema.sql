@@ -1,5 +1,5 @@
 -- Esquema de la base de datos para PostgreSQL.
--- Debe coincidir con co.com.crediya.jpa.entity.UserEntity y RoleEntity.
+-- Debe coincidir con co.com.crediya.r2dbc.entity.UserData y RoleData.
 
 CREATE TABLE IF NOT EXISTS rol (
     id_rol      SERIAL      NOT NULL,
@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS usuarios (
     salario_base        NUMERIC(15, 2) NOT NULL,
     documento_identidad VARCHAR(20),
     id_rol              INTEGER        NOT NULL,
+    clave               VARCHAR(100),
     CONSTRAINT pk_usuarios PRIMARY KEY (id_usuario),
     CONSTRAINT uk_usuarios_correo UNIQUE (correo_electronico),
     CONSTRAINT uk_usuarios_documento UNIQUE (documento_identidad),
@@ -33,3 +34,16 @@ CREATE TABLE IF NOT EXISTS usuarios (
     CONSTRAINT fk_usuarios_rol FOREIGN KEY (id_rol) REFERENCES rol (id_rol)
         ON UPDATE CASCADE ON DELETE RESTRICT
 );
+
+-- HU03: clave (hash BCrypt) para iniciar sesion. Para bases creadas antes de la HU03:
+ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS clave VARCHAR(100);
+
+-- Usuario administrador inicial: solo un ADMIN/ASESOR puede registrar usuarios, asi que se necesita uno.
+--   correo: admin@crediya.com
+--   clave:  Admin123*   (cambiarla fuera del entorno local)
+INSERT INTO usuarios (nombres, apellidos, correo_electronico, salario_base, id_rol, clave)
+SELECT 'Administrador', 'CrediYa', 'admin@crediya.com', 0, r.id_rol,
+       '$2a$10$s.B7nmrP1M1..ZIlsfEAgO65dk8Yro2orYD2eC7hjwLR2nZ9X2egO'
+FROM rol r
+WHERE r.nombre = 'ADMIN'
+ON CONFLICT (correo_electronico) DO NOTHING;

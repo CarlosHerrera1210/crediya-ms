@@ -14,6 +14,12 @@ public record UserRequest(
         @JsonProperty("correo_electronico") String email,
         @JsonProperty("salario_base") BigDecimal baseSalary,
         @JsonProperty("documento_identidad") String documentNumber,
-        @JsonProperty("id_rol") Integer roleId
+        @JsonProperty("id_rol") Integer roleId,
+        @JsonProperty("clave") String password
 ) {
+    @Override
+    public String toString() {
+        // Never log the password.
+        return "UserRequest[email=" + email + ", documentNumber=" + documentNumber + ", roleId=" + roleId + "]";
+    }
 }
